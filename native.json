@@ -1,0 +1,4 @@
+{
+  "register": "zx_csv_register",
+  "sources": ["csv.c"]
+}
