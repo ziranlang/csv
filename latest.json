@@ -1,0 +1,56 @@
+{
+  "bundle": {
+    "file": "bundle.tar",
+    "sha256": "8ed7be5f5cd53fcd149fab302de66cc3c650f44cfd41b00457a00a8efbdaa6a9"
+  },
+  "commit": "95db82da4d2a11cf4541faa1bca359045306af2e",
+  "dependencies": {},
+  "dirty": false,
+  "entries": {
+    "csv": {
+      "api": {
+        "entry": -1,
+        "functions": 1,
+        "modules": [
+          {
+            "exports": [
+              {
+                "name": "format",
+                "type": "(arg0: Array<Array<string>>, arg1: string) => string"
+              },
+              {
+                "name": "parse",
+                "type": "(arg0: string, arg1: string) => Array<Array<string>>"
+              }
+            ],
+            "id": "csv.ts"
+          }
+        ],
+        "services": [],
+        "view": -1
+      },
+      "file": "csv.zx",
+      "interface": "csv.zx.d.ts",
+      "interface_sha256": "52f2dc1a2eb7aca618128e07a708d2401799a101f4624f681428d6850f842c8b",
+      "kind": "library",
+      "sha256": "fe556b27f634f2956233ae331ed12cb556a40d47273f7af5a8585c722fb04489",
+      "source": "csv.ts"
+    }
+  },
+  "format": 1,
+  "hosts": {
+    "files": {
+      "csv.c": "1024a8e8be0c3531c1ffa616a73f245790de898a46750b57ae0f1fe29a1b01ea",
+      "native.json": "a7ae57fb62a07ed67275153ab1c18263d1cbe19e94de239778be6d55b702e4b3"
+    },
+    "native": "native.json",
+    "service": null
+  },
+  "name": "ziran/csv",
+  "toolchain": {
+    "commit": "39b6b8b54309910287eb9a9ae21ae36cfbe7ecb0",
+    "compiler_sha256": "8807df313b44eb0c10745836a459ab4c3150498c7eb6cc76f0befff30ca21866",
+    "repository": "ziran/tao",
+    "ziran_sha256": "840363c61122ea2f83415205eb6d8d645bb4adc4c9b4e738528b6a0136156308"
+  }
+}
