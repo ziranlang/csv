@@ -1,4 +1,4 @@
-import { native } from "ziran/host";
+import { native } from "ziran";
 
 // Rows of fields from delimited text such as CSV or tab-separated clipboard
 // cells. A field that starts with a quote may hold delimiters, line breaks and
