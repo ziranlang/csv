@@ -70,22 +70,43 @@ static size_t skip_line_break(const uint16_t *text, size_t length, size_t at) {
   return at + 1;
 }
 
-static size_t read_quoted(const uint16_t *text, size_t length, size_t at, Text *field) {
-  at++;
-  while (at < length) {
-    if (text[at] != '"') {
-      text_append(field, text + at, 1);
-      at++;
-      continue;
-    }
-    if (at + 1 < length && text[at + 1] == '"') {
-      text_append(field, text + at, 1);
-      at += 2;
-      continue;
-    }
-    return at + 1;
+static size_t field_end(const uint16_t *text, size_t length, size_t at,
+                        uint16_t delimiter) {
+  while (at < length && text[at] != delimiter && !line_break(text[at])) {
+    at++;
   }
   return at;
+}
+
+static ZxValue read_field(ZxRuntime *r, const uint16_t *text, size_t length,
+                          size_t *position, uint16_t delimiter, Text *field) {
+  size_t at = *position;
+  if (text[at] != '"') {
+    *position = field_end(text, length, at, delimiter);
+    return zx_string(r, text + at, *position - at);
+  }
+
+  size_t start = ++at;
+  field->length = 0;
+  while (at < length) {
+    if (text[at] != '"') {
+      at++;
+    } else if (at + 1 < length && text[at + 1] == '"') {
+      text_append(field, text + start, at - start + 1);
+      at += 2;
+      start = at;
+    } else {
+      break;
+    }
+  }
+  size_t after_quote = at < length ? at + 1 : at;
+  *position = field_end(text, length, after_quote, delimiter);
+  if (!field->length && *position == after_quote) {
+    return zx_string(r, text + start, at - start);
+  }
+  text_append(field, text + start, at - start);
+  text_append(field, text + after_quote, *position - after_quote);
+  return zx_string(r, field->text, field->length);
 }
 
 static ZxValue parse(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t count) {
@@ -100,15 +121,7 @@ static ZxValue parse(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t cou
   Text field = {0};
   size_t at = 0;
   while (at < length) {
-    if (text[at] == '"') {
-      at = read_quoted(text, length, at, &field);
-    }
-    while (at < length && text[at] != delimiter && !line_break(text[at])) {
-      text_append(&field, text + at, 1);
-      at++;
-    }
-    values_push(&row, zx_string(r, field.text, field.length));
-    field.length = 0;
+    values_push(&row, read_field(r, text, length, &at, delimiter, &field));
     if (at < length && text[at] == delimiter) {
       at++;
       if (at == length) {
@@ -165,12 +178,15 @@ static void append_field(Text *out, ZxRuntime *r, ZxValue value, uint16_t delimi
   }
   const uint16_t quote = '"';
   text_append(out, &quote, 1);
+  size_t start = 0;
   for (size_t at = 0; at < field.heap->length; at++) {
     if (field.heap->text[at] == '"') {
+      text_append(out, field.heap->text + start, at - start + 1);
       text_append(out, &quote, 1);
+      start = at + 1;
     }
-    text_append(out, field.heap->text + at, 1);
   }
+  text_append(out, field.heap->text + start, field.heap->length - start);
   text_append(out, &quote, 1);
 }
 
