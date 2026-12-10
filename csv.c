@@ -145,9 +145,9 @@ static ZxValue parse(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t cou
   return result;
 }
 
-static bool needs_quotes(const ZxHeap *field, uint16_t delimiter) {
-  for (size_t at = 0; at < field->length; at++) {
-    uint16_t code = field->text[at];
+static bool needs_quotes(const uint16_t *text, size_t length, uint16_t delimiter) {
+  for (size_t at = 0; at < length; at++) {
+    uint16_t code = text[at];
     if (code == delimiter || code == '"' || line_break(code)) {
       return true;
     }
@@ -170,24 +170,36 @@ static void check_rows(ZxValue rows) {
   }
 }
 
-static void append_field(Text *out, ZxRuntime *r, ZxValue value, uint16_t delimiter) {
-  ZxValue field = zx_text(r, value);
-  if (!needs_quotes(field.heap, delimiter)) {
-    text_append(out, field.heap->text, field.heap->length);
+static void append_field(Text *out, const uint16_t *text, size_t length,
+                         uint16_t delimiter) {
+  if (!needs_quotes(text, length, delimiter)) {
+    text_append(out, text, length);
     return;
   }
   const uint16_t quote = '"';
   text_append(out, &quote, 1);
   size_t start = 0;
-  for (size_t at = 0; at < field.heap->length; at++) {
-    if (field.heap->text[at] == '"') {
-      text_append(out, field.heap->text + start, at - start + 1);
+  for (size_t at = 0; at < length; at++) {
+    if (text[at] == '"') {
+      text_append(out, text + start, at - start + 1);
       text_append(out, &quote, 1);
       start = at + 1;
     }
   }
-  text_append(out, field.heap->text + start, field.heap->length - start);
+  text_append(out, text + start, length - start);
   text_append(out, &quote, 1);
+}
+
+static void append_number(Text *out, double value, uint16_t delimiter) {
+  char number[128];
+  uint16_t text[sizeof number];
+  zx_format_number(value, number, sizeof number);
+  size_t length = 0;
+  while (number[length]) {
+    text[length] = (unsigned char)number[length];
+    length++;
+  }
+  append_field(out, text, length, delimiter);
 }
 
 static ZxValue format(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t count) {
@@ -209,7 +221,12 @@ static ZxValue format(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t co
       if (column > 0) {
         text_append(&out, &delimiter, 1);
       }
-      append_field(&out, r, fields->items[column], delimiter);
+      ZxValue field = fields->items[column];
+      if (field.type == ZX_STRING) {
+        append_field(&out, field.heap->text, field.heap->length, delimiter);
+      } else {
+        append_number(&out, field.number, delimiter);
+      }
     }
   }
   ZxValue result = zx_string(r, out.text, out.length);
