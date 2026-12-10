@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "ziran/csv",
-  "description": "Delimited text (CSV and TSV) parsing and formatting in C for Ziran applications.",
+  "description": "Delimited text (CSV and TSV) parsing and formatting.",
   "entries": {
     "csv": {
       "source": "csv.ts",

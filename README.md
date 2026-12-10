@@ -1,6 +1,6 @@
 # csv
 
-Delimited text for Ziran applications: comma-separated files, tab-separated
+Delimited text: comma-separated files, tab-separated
 clipboard cells and any other one-character delimiter. The logic is C
 (`csv.c`); `csv.ts` is the typed entry, and one `native.json` builds it for
 Linux, Android and the browser.
