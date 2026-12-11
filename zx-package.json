@@ -7,8 +7,5 @@
       "source": "csv.ts",
       "kind": "library"
     }
-  },
-  "hosts": {
-    "native": "native.json"
   }
 }

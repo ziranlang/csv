@@ -1,241 +1,263 @@
-#include "zx/runtime.h"
+#include <math.h>
+#include <ziran_value.h>
 
-#include <stdbool.h>
-#include <stdlib.h>
-#include <string.h>
+/* The exported functions mirror the historical native bindings one to one:
+   same validation, same quoting, same row and field splitting. */
+
+/* Building output strings appends through a binary counter so repeated
+   concatenation stays balanced on runners that store flat strings. */
+#define ROPE_LEVELS 32
 
 typedef struct {
-  uint16_t *text;
-  size_t length, capacity;
-} Text;
+  zx_value value;
+  int set;
+} RopeLevel;
 
 typedef struct {
-  ZxValue *items;
-  size_t length, capacity;
-} Values;
+  RopeLevel levels[ROPE_LEVELS];
+  int used;
+} Rope;
 
-static void *grow(void *items, size_t *capacity, size_t needed, size_t size) {
-  if (needed <= *capacity) {
-    return items;
+static void rope_init(Rope *rope) {
+  for (int level = 0; level < ROPE_LEVELS; level++) {
+    rope->levels[level].value = __zxv_empty_string();
+    rope->levels[level].set = 0;
   }
-  size_t next = *capacity ? *capacity : 16;
-  while (next < needed) {
-    next *= 2;
-  }
-  void *grown = realloc(items, next * size);
-  if (!grown) {
-    free(items);
-    zx_error("csv: out of memory");
-  }
-  *capacity = next;
-  return grown;
+  rope->used = 0;
 }
 
-static void text_append(Text *text, const uint16_t *codes, size_t count) {
-  text->text =
-      grow(text->text, &text->capacity, text->length + count, sizeof *text->text);
-  if (count) {
-    memcpy(text->text + text->length, codes, count * sizeof *codes);
+static void rope_append(Rope *rope, zx_value piece) {
+  int level = 0;
+  while (level < ROPE_LEVELS && rope->levels[level].set) {
+    piece = zxv_concat(rope->levels[level].value, piece);
+    rope->levels[level].value = __zxv_empty_string();
+    rope->levels[level].set = 0;
+    level++;
   }
-  text->length += count;
-}
-
-static void values_push(Values *values, ZxValue value) {
-  values->items =
-      grow(values->items, &values->capacity, values->length + 1, sizeof *values->items);
-  values->items[values->length++] = value;
-}
-
-static uint16_t delimiter_argument(const ZxValue *args, size_t count, size_t index,
-                                   const char *name) {
-  if (count <= index || args[index].type != ZX_STRING ||
-      args[index].heap->length != 1) {
-    zx_error("%s requires a one-character delimiter", name);
+  if (level == ROPE_LEVELS) {
+    level = ROPE_LEVELS - 1;
+    piece = zxv_concat(rope->levels[level].value, piece);
+    rope->levels[level].value = __zxv_empty_string();
+    rope->levels[level].set = 0;
   }
-  uint16_t delimiter = args[index].heap->text[0];
-  if (delimiter == '"' || delimiter == '\r' || delimiter == '\n') {
-    zx_error("%s cannot use a quote or line break as the delimiter", name);
+  rope->levels[level].value = piece;
+  rope->levels[level].set = 1;
+  if (level + 1 > rope->used) {
+    rope->used = level + 1;
   }
-  return delimiter;
 }
 
-static bool line_break(uint16_t code) {
-  return code == '\n' || code == '\r';
+static zx_value rope_build(Rope *rope) {
+  zx_value result = __zxv_empty_string();
+  for (int level = rope->used - 1; level >= 0; level--) {
+    if (rope->levels[level].set) {
+      result = zxv_concat(result, rope->levels[level].value);
+      rope->levels[level].value = __zxv_empty_string();
+      rope->levels[level].set = 0;
+    }
+  }
+  rope->used = 0;
+  return result;
 }
 
-static size_t skip_line_break(const uint16_t *text, size_t length, size_t at) {
-  if (text[at] == '\r' && at + 1 < length && text[at + 1] == '\n') {
+static void rope_span(Rope *rope, zx_value text, double first, double end) {
+  for (double at = first; at < end; at++) {
+    rope_append(rope, zxv_char((unsigned int)zxv_char_code(text, at)));
+  }
+}
+
+static double unit(zx_value text, double at, double length) {
+  return at < length ? zxv_char_code(text, at) : 0;
+}
+
+static void require_delimiter(zx_value delimiter, const char *name) {
+  if (!zxv_is_string(delimiter) || zxv_length(delimiter) != 1) {
+    zxv_throw(zxv_concat(zxv_string(name),
+                         zxv_string(" requires a one-character delimiter")));
+  }
+  double code = zxv_char_code(delimiter, 0);
+  if (code == 34 || code == 13 || code == 10) {
+    zxv_throw(
+        zxv_concat(zxv_string(name),
+                   zxv_string(" cannot use a quote or line break as the delimiter")));
+  }
+}
+
+static int line_break(double code) {
+  return code == 10 || code == 13;
+}
+
+static double skip_line_break(zx_value text, double length, double at) {
+  if (unit(text, at, length) == 13 && at + 1 < length &&
+      unit(text, at + 1, length) == 10) {
     return at + 2;
   }
   return at + 1;
 }
 
-static size_t field_end(const uint16_t *text, size_t length, size_t at,
-                        uint16_t delimiter) {
-  while (at < length && text[at] != delimiter && !line_break(text[at])) {
+static double field_end(zx_value text, double length, double at, double delimiter) {
+  while (at < length) {
+    double code = unit(text, at, length);
+    if (code == delimiter || line_break(code)) {
+      break;
+    }
     at++;
   }
   return at;
 }
 
-static ZxValue read_field(ZxRuntime *r, const uint16_t *text, size_t length,
-                          size_t *position, uint16_t delimiter, Text *field) {
-  size_t at = *position;
-  if (text[at] != '"') {
-    *position = field_end(text, length, at, delimiter);
-    return zx_string(r, text + at, *position - at);
-  }
-
-  size_t start = ++at;
-  field->length = 0;
-  while (at < length) {
-    if (text[at] != '"') {
-      at++;
-    } else if (at + 1 < length && text[at + 1] == '"') {
-      text_append(field, text + start, at - start + 1);
-      at += 2;
-      start = at;
-    } else {
-      break;
-    }
-  }
-  size_t after_quote = at < length ? at + 1 : at;
-  *position = field_end(text, length, after_quote, delimiter);
-  if (!field->length && *position == after_quote) {
-    return zx_string(r, text + start, at - start);
-  }
-  text_append(field, text + start, at - start);
-  text_append(field, text + after_quote, *position - after_quote);
-  return zx_string(r, field->text, field->length);
+static zx_value span_string(zx_value text, double first, double end) {
+  Rope rope;
+  rope_init(&rope);
+  rope_span(&rope, text, first, end);
+  return rope_build(&rope);
 }
 
-static ZxValue parse(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t count) {
-  (void)self;
-  if (count < 1 || args[0].type != ZX_STRING) {
-    zx_error("csv.parse requires text and a delimiter");
+static zx_value read_field(zx_value text, double length, double *position,
+                           double delimiter) {
+  double at = *position;
+  if (unit(text, at, length) != 34) {
+    *position = field_end(text, length, at, delimiter);
+    return span_string(text, at, *position);
   }
-  uint16_t delimiter = delimiter_argument(args, count, 1, "csv.parse");
-  const uint16_t *text = args[0].heap->text;
-  size_t length = args[0].heap->length;
-  Values rows = {0}, row = {0};
-  Text field = {0};
-  size_t at = 0;
+
+  Rope field;
+  rope_init(&field);
+  at++;
+  double start = at;
+  int doubled = 0;
   while (at < length) {
-    values_push(&row, read_field(r, text, length, &at, delimiter, &field));
-    if (at < length && text[at] == delimiter) {
+    double code = unit(text, at, length);
+    if (code != 34) {
+      at++;
+      continue;
+    }
+    if (at + 1 < length && unit(text, at + 1, length) == 34) {
+      rope_span(&field, text, start, at + 1);
+      doubled = 1;
+      at += 2;
+      start = at;
+      continue;
+    }
+    break;
+  }
+  double closing = at;
+  double after_quote = at < length ? at + 1 : at;
+  *position = field_end(text, length, after_quote, delimiter);
+  if (!doubled && *position == after_quote) {
+    return span_string(text, start, closing);
+  }
+  rope_span(&field, text, start, closing);
+  rope_span(&field, text, after_quote, *position);
+  return rope_build(&field);
+}
+
+zx_value zx_csv_parse(zx_value text, zx_value delimiter_value) {
+  if (!zxv_is_string(text)) {
+    zxv_throw(zxv_string("csv.parse requires text and a delimiter"));
+  }
+  require_delimiter(delimiter_value, "csv.parse");
+  double delimiter = zxv_char_code(delimiter_value, 0);
+  double length = zxv_length(text);
+  zx_value rows = zxv_array();
+  zx_value row = zxv_array();
+  double at = 0;
+  while (at < length) {
+    zx_value field = read_field(text, length, &at, delimiter);
+    zxv_set(row, zxv_number(zxv_length(row)), field);
+    if (at < length && unit(text, at, length) == delimiter) {
       at++;
       if (at == length) {
-        values_push(&row, zx_string(r, NULL, 0));
+        zxv_set(row, zxv_number(zxv_length(row)), __zxv_empty_string());
       }
       continue;
     }
-    values_push(&rows, zx_array(r, row.items, row.length));
-    row.length = 0;
+    zxv_set(rows, zxv_number(zxv_length(rows)), row);
+    row = zxv_array();
     if (at < length) {
       at = skip_line_break(text, length, at);
     }
   }
-  if (row.length) {
-    values_push(&rows, zx_array(r, row.items, row.length));
+  if (zxv_length(row)) {
+    zxv_set(rows, zxv_number(zxv_length(rows)), row);
   }
-  ZxValue result = zx_array(r, rows.items, rows.length);
-  free(rows.items);
-  free(row.items);
-  free(field.text);
-  return result;
+  return rows;
 }
 
-static bool needs_quotes(const uint16_t *text, size_t length, uint16_t delimiter) {
-  for (size_t at = 0; at < length; at++) {
-    uint16_t code = text[at];
-    if (code == delimiter || code == '"' || line_break(code)) {
-      return true;
+static int needs_quotes(zx_value text, double delimiter) {
+  double length = zxv_length(text);
+  for (double at = 0; at < length; at++) {
+    double code = zxv_char_code(text, at);
+    if (code == delimiter || code == 34 || line_break(code)) {
+      return 1;
     }
   }
-  return false;
+  return 0;
 }
 
-static void check_rows(ZxValue rows) {
-  for (size_t row = 0; row < rows.heap->length; row++) {
-    ZxValue fields = rows.heap->items[row];
-    if (fields.type != ZX_ARRAY) {
-      zx_error("csv.format rows must be arrays");
-    }
-    for (size_t column = 0; column < fields.heap->length; column++) {
-      int type = fields.heap->items[column].type;
-      if (type != ZX_STRING && type != ZX_NUMBER) {
-        zx_error("csv.format fields must be strings or numbers");
-      }
-    }
-  }
-}
-
-static void append_field(Text *out, const uint16_t *text, size_t length,
-                         uint16_t delimiter) {
-  if (!needs_quotes(text, length, delimiter)) {
-    text_append(out, text, length);
+static void append_field(Rope *out, zx_value field, double delimiter) {
+  if (!needs_quotes(field, delimiter)) {
+    rope_append(out, field);
     return;
   }
-  const uint16_t quote = '"';
-  text_append(out, &quote, 1);
-  size_t start = 0;
-  for (size_t at = 0; at < length; at++) {
-    if (text[at] == '"') {
-      text_append(out, text + start, at - start + 1);
-      text_append(out, &quote, 1);
+  rope_append(out, zxv_char(34));
+  double length = zxv_length(field);
+  double start = 0;
+  for (double at = 0; at < length; at++) {
+    if (zxv_char_code(field, at) == 34) {
+      rope_span(out, field, start, at + 1);
+      rope_append(out, zxv_char(34));
       start = at + 1;
     }
   }
-  text_append(out, text + start, length - start);
-  text_append(out, &quote, 1);
+  rope_span(out, field, start, length);
+  rope_append(out, zxv_char(34));
 }
 
-static void append_number(Text *out, double value, uint16_t delimiter) {
-  char number[128];
-  uint16_t text[sizeof number];
-  zx_format_number(value, number, sizeof number);
-  size_t length = 0;
-  while (number[length]) {
-    text[length] = (unsigned char)number[length];
-    length++;
+static void check_rows(zx_value rows) {
+  double count = zxv_length(rows);
+  for (double row = 0; row < count; row++) {
+    zx_value fields = zxv_get(rows, zxv_number(row));
+    if (!zxv_is_array(fields)) {
+      zxv_throw(zxv_string("csv.format rows must be arrays"));
+    }
+    double columns = zxv_length(fields);
+    for (double column = 0; column < columns; column++) {
+      zx_value field = zxv_get(fields, zxv_number(column));
+      if (!zxv_is_string(field) && !zxv_is_number(field)) {
+        zxv_throw(zxv_string("csv.format fields must be strings or numbers"));
+      }
+    }
   }
-  append_field(out, text, length, delimiter);
 }
 
-static ZxValue format(ZxRuntime *r, ZxValue self, const ZxValue *args, size_t count) {
-  (void)self;
-  if (count < 1 || args[0].type != ZX_ARRAY) {
-    zx_error("csv.format requires rows and a delimiter");
+zx_value zx_csv_format(zx_value rows, zx_value delimiter_value) {
+  if (!zxv_is_array(rows)) {
+    zxv_throw(zxv_string("csv.format requires rows and a delimiter"));
   }
-  uint16_t delimiter = delimiter_argument(args, count, 1, "csv.format");
-  check_rows(args[0]);
-  const uint16_t line_end = '\n';
-  ZxHeap *rows = args[0].heap;
-  Text out = {0};
-  for (size_t row = 0; row < rows->length; row++) {
+  require_delimiter(delimiter_value, "csv.format");
+  double delimiter = zxv_char_code(delimiter_value, 0);
+  check_rows(rows);
+  Rope out;
+  rope_init(&out);
+  double count = zxv_length(rows);
+  for (double row = 0; row < count; row++) {
     if (row > 0) {
-      text_append(&out, &line_end, 1);
+      rope_append(&out, zxv_char(10));
     }
-    ZxHeap *fields = rows->items[row].heap;
-    for (size_t column = 0; column < fields->length; column++) {
+    zx_value fields = zxv_get(rows, zxv_number(row));
+    double columns = zxv_length(fields);
+    for (double column = 0; column < columns; column++) {
       if (column > 0) {
-        text_append(&out, &delimiter, 1);
+        rope_append(&out, zxv_char((unsigned int)delimiter));
       }
-      ZxValue field = fields->items[column];
-      if (field.type == ZX_STRING) {
-        append_field(&out, field.heap->text, field.heap->length, delimiter);
+      zx_value field = zxv_get(fields, zxv_number(column));
+      if (zxv_is_string(field)) {
+        append_field(&out, field, delimiter);
       } else {
-        append_number(&out, field.number, delimiter);
+        append_field(&out, zxv_to_string(field), delimiter);
       }
     }
   }
-  ZxValue result = zx_string(r, out.text, out.length);
-  free(out.text);
-  return result;
-}
-
-void zx_csv_register(ZxRuntime *r, void *platform) {
-  (void)platform;
-  zx_register_native(r, "csv.parse", parse);
-  zx_register_native(r, "csv.format", format);
+  return rope_build(&out);
 }

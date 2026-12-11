@@ -2,8 +2,9 @@
 
 Delimited text: comma-separated files, tab-separated
 clipboard cells and any other one-character delimiter. The logic is C
-(`csv.c`); `csv.ts` is the typed entry, and one `native.json` builds it for
-Linux, Android and the browser.
+(`csv.c`) that compiles into ZX, so every runner executes the same code with
+no host provider; `csv.ts` is the typed entry and `csv.c.d.ts` provides editor
+declarations for the C imports.
 
 ```ts
 import { format, parse } from "ziran/csv/csv";
