@@ -1,11 +1,13 @@
 {
   "format": 1,
   "name": "ziran/csv",
+  "license": "BSD-3-Clause",
   "description": "Delimited text (CSV and TSV) parsing and formatting.",
   "entries": {
     "csv": {
       "source": "csv.ts",
       "kind": "library"
     }
-  }
+  },
+  "assets": ["LICENSE"]
 }
