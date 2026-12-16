@@ -5,3 +5,7 @@ export declare function zx_csv_format(rows: unknown, delimiter: unknown): unknow
 export declare function zx_csv_parse_rfc4180(text: unknown): unknown;
 
 export declare function zx_csv_format_rfc4180(rows: unknown): unknown;
+
+export declare function zx_csv_parse_tsv(text: unknown): unknown;
+
+export declare function zx_csv_format_tsv(rows: unknown): unknown;

@@ -247,3 +247,93 @@ zx_value zx_csv_format_rfc4180(zx_value rows) {
   require_rfc4180(text);
   return text;
 }
+
+/* IANA text/tab-separated-values, selected BNF profile: a name line and at
+   least one record, equal widths, nonempty literal fields. LF and CRLF are
+   accepted EOL encodings; generation uses LF. Quotes never escape separators.
+   Reuse the existing C99 string/rope primitives, not the quoted CSV reader. */
+static void invalid_tsv(void) {
+  zxv_throw(zxv_string("Invalid IANA TSV"));
+}
+
+zx_value zx_csv_parse_tsv(zx_value text) {
+  if (!zxv_is_string(text)) {
+    invalid_tsv();
+  }
+  /* Lua supplies UTF-8 byte strings; normalize once before scalar iteration. */
+  text = zxv_to_string(text);
+  double length = zxv_length(text);
+  double at = 0;
+  double width = 0;
+  zx_value rows = zxv_array();
+  while (at < length) {
+    zx_value row = zxv_array();
+    for (;;) {
+      double end = field_end(text, length, at, 9);
+      if (end == at || end == length) {
+        invalid_tsv();
+      }
+      zxv_set(row, zxv_number(zxv_length(row)), span_string(text, at, end));
+      at = end;
+      if (unit(text, at, length) == 9) {
+        at++;
+        continue;
+      }
+      if (unit(text, at, length) == 13 && unit(text, at + 1, length) != 10) {
+        invalid_tsv();
+      }
+      at = skip_line_break(text, length, at);
+      break;
+    }
+    double columns = zxv_length(row);
+    if (columns < 2 || (width && width != columns)) {
+      invalid_tsv();
+    }
+    width = columns;
+    zxv_set(rows, zxv_number(zxv_length(rows)), row);
+  }
+  if (zxv_length(rows) < 2) {
+    invalid_tsv();
+  }
+  return rows;
+}
+
+zx_value zx_csv_format_tsv(zx_value rows) {
+  if (!zxv_is_array(rows) || zxv_length(rows) < 2) {
+    invalid_tsv();
+  }
+  zx_value header = zxv_get(rows, zxv_number(0));
+  if (!zxv_is_array(header)) {
+    invalid_tsv();
+  }
+  double width = zxv_length(header);
+  if (width < 2) {
+    invalid_tsv();
+  }
+  ZxRope out;
+  zx_rope_init(&out);
+  double count = zxv_length(rows);
+  for (double row = 0; row < count; row++) {
+    zx_value fields = zxv_get(rows, zxv_number(row));
+    if (!zxv_is_array(fields) || zxv_length(fields) != width) {
+      invalid_tsv();
+    }
+    for (double column = 0; column < width; column++) {
+      zx_value value = zxv_get(fields, zxv_number(column));
+      if (!zxv_is_string(value) && !zxv_is_number(value)) {
+        invalid_tsv();
+      }
+      zx_value field = zxv_to_string(value);
+      double length = zxv_length(field);
+      if (!length || field_end(field, length, 0, 9) != length) {
+        invalid_tsv();
+      }
+      if (column) {
+        zx_rope_append(&out, zxv_char(9));
+      }
+      zx_rope_append(&out, field);
+    }
+    zx_rope_append(&out, zxv_char(10));
+  }
+  return zx_rope_build(&out);
+}

@@ -1,0 +1,15 @@
+IANA TSV profile implementation research (2026-12-16)
+Primary definition: https://www.iana.org/assignments/media-types/text/tab-separated-values
+The registration's BNF has a name line and record+, nonempty names/fields,
+TAB separators, constant widths and EOL per line. Quotes have no escape role.
+Selected profile accepts LF and CRLF EOL, writes LF, and requires at least two
+columns per the literal [TAB name]+ / [TAB field]+ productions. It returns the
+name line as row zero; MIME/encoding/header application semantics are outside it.
+
+Reuse: csv.c's existing C99 field_end/span_string and text/rope.h builders.
+Existing read_field/append_field implement quoted CSV delimiters and cannot
+supply IANA semantics. They and the RFC4180 scanner remain unchanged.
+The external libcsv project (https://sourceforge.net/projects/libcsv/) targets
+quoted CSV, not this restricted literal TSV grammar; no dependency or copied
+code is needed. The small profile extends existing BSD-3-Clause module code.
+No external implementation code or specification prose is vendored.
