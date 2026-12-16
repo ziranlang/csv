@@ -1,4 +1,5 @@
 #include "../text/rope.h"
+#include "csv_rfc4180.h"
 #include <math.h>
 #include <ziran_value.h>
 
@@ -176,28 +177,38 @@ static void check_rows(zx_value rows) {
   }
 }
 
-zx_value zx_csv_format(zx_value rows, zx_value delimiter_value) {
+static zx_value format_rows(zx_value rows, zx_value delimiter_value, int rfc) {
   if (!zxv_is_array(rows)) {
     zxv_throw(zxv_string("csv.format requires rows and a delimiter"));
   }
   require_delimiter(delimiter_value, "csv.format");
   double delimiter = zxv_char_code(delimiter_value, 0);
   check_rows(rows);
+  double expected =
+      rfc && zxv_length(rows) ? zxv_length(zxv_get(rows, zxv_number(0))) : 0;
   ZxRope out;
   zx_rope_init(&out);
   double count = zxv_length(rows);
   for (double row = 0; row < count; row++) {
     if (row > 0) {
+      if (rfc) {
+        zx_rope_append(&out, zxv_char(13));
+      }
       zx_rope_append(&out, zxv_char(10));
     }
     zx_value fields = zxv_get(rows, zxv_number(row));
     double columns = zxv_length(fields);
+    if (rfc && (!columns || columns != expected)) {
+      zxv_throw(zxv_string("csv.formatRfc4180 requires equal nonempty rows"));
+    }
     for (double column = 0; column < columns; column++) {
       if (column > 0) {
         zx_rope_append(&out, zxv_char((unsigned int)delimiter));
       }
       zx_value field = zxv_get(fields, zxv_number(column));
-      if (zxv_is_string(field)) {
+      if (rfc && columns == 1 && zxv_is_string(field) && !zxv_length(field)) {
+        zx_rope_append(&out, zxv_string("\"\""));
+      } else if (zxv_is_string(field)) {
         append_field(&out, field, delimiter);
       } else {
         append_field(&out, zxv_to_string(field), delimiter);
@@ -205,4 +216,34 @@ zx_value zx_csv_format(zx_value rows, zx_value delimiter_value) {
     }
   }
   return zx_rope_build(&out);
+}
+
+zx_value zx_csv_format(zx_value rows, zx_value delimiter_value) {
+  return format_rows(rows, delimiter_value, 0);
+}
+
+static unsigned int csv_source_unit(const void *context, size_t offset) {
+  return (unsigned int)zxv_char_code(*(const zx_value *)context, (double)offset);
+}
+
+static void require_rfc4180(zx_value text) {
+  if (!zxv_is_string(text)) {
+    zxv_throw(zxv_string("csv.parseRfc4180 requires a string"));
+  }
+  ZxCsvSource source = {&text, (size_t)zxv_length(text), csv_source_unit};
+  ZxCsvDiagnostic result = zx_csv_rfc4180_scan(&source);
+  if (result.code != ZX_CSV_VALID) {
+    zxv_throw(zxv_string("Invalid RFC 4180 CSV"));
+  }
+}
+
+zx_value zx_csv_parse_rfc4180(zx_value text) {
+  require_rfc4180(text);
+  return zx_csv_parse(text, zxv_string(","));
+}
+
+zx_value zx_csv_format_rfc4180(zx_value rows) {
+  zx_value text = format_rows(rows, zxv_string(","), 1);
+  require_rfc4180(text);
+  return text;
 }
