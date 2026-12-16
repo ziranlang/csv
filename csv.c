@@ -1,68 +1,13 @@
+#include "../text/rope.h"
 #include <math.h>
 #include <ziran_value.h>
 
 /* The exported functions mirror the historical native bindings one to one:
    same validation, same quoting, same row and field splitting. */
 
-/* Building output strings appends through a binary counter so repeated
-   concatenation stays balanced on runners that store flat strings. */
-#define ROPE_LEVELS 32
-
-typedef struct {
-  zx_value value;
-  int set;
-} RopeLevel;
-
-typedef struct {
-  RopeLevel levels[ROPE_LEVELS];
-  int used;
-} Rope;
-
-static void rope_init(Rope *rope) {
-  for (int level = 0; level < ROPE_LEVELS; level++) {
-    rope->levels[level].value = __zxv_empty_string();
-    rope->levels[level].set = 0;
-  }
-  rope->used = 0;
-}
-
-static void rope_append(Rope *rope, zx_value piece) {
-  int level = 0;
-  while (level < ROPE_LEVELS && rope->levels[level].set) {
-    piece = zxv_concat(rope->levels[level].value, piece);
-    rope->levels[level].value = __zxv_empty_string();
-    rope->levels[level].set = 0;
-    level++;
-  }
-  if (level == ROPE_LEVELS) {
-    level = ROPE_LEVELS - 1;
-    piece = zxv_concat(rope->levels[level].value, piece);
-    rope->levels[level].value = __zxv_empty_string();
-    rope->levels[level].set = 0;
-  }
-  rope->levels[level].value = piece;
-  rope->levels[level].set = 1;
-  if (level + 1 > rope->used) {
-    rope->used = level + 1;
-  }
-}
-
-static zx_value rope_build(Rope *rope) {
-  zx_value result = __zxv_empty_string();
-  for (int level = rope->used - 1; level >= 0; level--) {
-    if (rope->levels[level].set) {
-      result = zxv_concat(result, rope->levels[level].value);
-      rope->levels[level].value = __zxv_empty_string();
-      rope->levels[level].set = 0;
-    }
-  }
-  rope->used = 0;
-  return result;
-}
-
-static void rope_span(Rope *rope, zx_value text, double first, double end) {
+static void rope_span(ZxRope *rope, zx_value text, double first, double end) {
   for (double at = first; at < end; at++) {
-    rope_append(rope, zxv_char((unsigned int)zxv_char_code(text, at)));
+    zx_rope_append(rope, zxv_char((unsigned int)zxv_char_code(text, at)));
   }
 }
 
@@ -107,10 +52,10 @@ static double field_end(zx_value text, double length, double at, double delimite
 }
 
 static zx_value span_string(zx_value text, double first, double end) {
-  Rope rope;
-  rope_init(&rope);
+  ZxRope rope;
+  zx_rope_init(&rope);
   rope_span(&rope, text, first, end);
-  return rope_build(&rope);
+  return zx_rope_build(&rope);
 }
 
 static zx_value read_field(zx_value text, double length, double *position,
@@ -121,8 +66,8 @@ static zx_value read_field(zx_value text, double length, double *position,
     return span_string(text, at, *position);
   }
 
-  Rope field;
-  rope_init(&field);
+  ZxRope field;
+  zx_rope_init(&field);
   at++;
   double start = at;
   int doubled = 0;
@@ -149,7 +94,7 @@ static zx_value read_field(zx_value text, double length, double *position,
   }
   rope_span(&field, text, start, closing);
   rope_span(&field, text, after_quote, *position);
-  return rope_build(&field);
+  return zx_rope_build(&field);
 }
 
 zx_value zx_csv_parse(zx_value text, zx_value delimiter_value) {
@@ -195,23 +140,23 @@ static int needs_quotes(zx_value text, double delimiter) {
   return 0;
 }
 
-static void append_field(Rope *out, zx_value field, double delimiter) {
+static void append_field(ZxRope *out, zx_value field, double delimiter) {
   if (!needs_quotes(field, delimiter)) {
-    rope_append(out, field);
+    zx_rope_append(out, field);
     return;
   }
-  rope_append(out, zxv_char(34));
+  zx_rope_append(out, zxv_char(34));
   double length = zxv_length(field);
   double start = 0;
   for (double at = 0; at < length; at++) {
     if (zxv_char_code(field, at) == 34) {
       rope_span(out, field, start, at + 1);
-      rope_append(out, zxv_char(34));
+      zx_rope_append(out, zxv_char(34));
       start = at + 1;
     }
   }
   rope_span(out, field, start, length);
-  rope_append(out, zxv_char(34));
+  zx_rope_append(out, zxv_char(34));
 }
 
 static void check_rows(zx_value rows) {
@@ -238,18 +183,18 @@ zx_value zx_csv_format(zx_value rows, zx_value delimiter_value) {
   require_delimiter(delimiter_value, "csv.format");
   double delimiter = zxv_char_code(delimiter_value, 0);
   check_rows(rows);
-  Rope out;
-  rope_init(&out);
+  ZxRope out;
+  zx_rope_init(&out);
   double count = zxv_length(rows);
   for (double row = 0; row < count; row++) {
     if (row > 0) {
-      rope_append(&out, zxv_char(10));
+      zx_rope_append(&out, zxv_char(10));
     }
     zx_value fields = zxv_get(rows, zxv_number(row));
     double columns = zxv_length(fields);
     for (double column = 0; column < columns; column++) {
       if (column > 0) {
-        rope_append(&out, zxv_char((unsigned int)delimiter));
+        zx_rope_append(&out, zxv_char((unsigned int)delimiter));
       }
       zx_value field = zxv_get(fields, zxv_number(column));
       if (zxv_is_string(field)) {
@@ -259,5 +204,5 @@ zx_value zx_csv_format(zx_value rows, zx_value delimiter_value) {
       }
     }
   }
-  return rope_build(&out);
+  return zx_rope_build(&out);
 }
