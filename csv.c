@@ -102,6 +102,7 @@ zx_value zx_csv_parse(zx_value text, zx_value delimiter_value) {
   if (!zxv_is_string(text)) {
     zxv_throw(zxv_string("csv.parse requires text and a delimiter"));
   }
+  text = zxv_to_string(text);
   require_delimiter(delimiter_value, "csv.parse");
   double delimiter = zxv_char_code(delimiter_value, 0);
   double length = zxv_length(text);
