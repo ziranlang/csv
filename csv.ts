@@ -1,5 +1,7 @@
 import {
   zx_csv_parse,
+  zx_csv_parse_media,
+  zx_csv_parse_tsv_media,
   zx_csv_format,
   zx_csv_parse_rfc4180,
   zx_csv_format_rfc4180,
@@ -26,3 +28,15 @@ export const formatRfc4180 = zx_csv_format_rfc4180 as (rows: string[][]) => stri
 // Tabs and line breaks inside field values cannot be encoded and throw.
 export const parseTsv = zx_csv_parse_tsv as (text: string) => string[][];
 export const formatTsv = zx_csv_format_tsv as (rows: string[][]) => string;
+
+// Decoded text and explicit MIME parameter values (case insensitive).
+export const parseCsvMedia = zx_csv_parse_media as (
+  text: string,
+  charset: string,
+  header: string
+) => { header: string[]; records: string[][] };
+export const parseTsvMedia = zx_csv_parse_tsv_media as (
+  text: string,
+  charset: string,
+  encoding: string
+) => string[][];

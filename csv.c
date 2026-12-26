@@ -338,3 +338,77 @@ zx_value zx_csv_format_tsv(zx_value rows) {
   }
   return zx_rope_build(&out);
 }
+
+/* Media parameters apply to decoded strings. Compare ASCII tokens without
+   changing the payload, including the case of column names. */
+static int token_is(zx_value value, const char *lower) {
+  if (!zxv_is_string(value)) {
+    return 0;
+  }
+  double length = zxv_length(value);
+  int i = 0;
+  for (; lower[i]; i++) {
+    double code = unit(value, i, length);
+    if (code >= 'A' && code <= 'Z') {
+      code += 32;
+    }
+    if (code != lower[i]) {
+      return 0;
+    }
+  }
+  return length == i;
+}
+
+/* Classify Unicode scalars as TEXTDATA only in the UTF-8 media profile.
+   The strict ABNF scanner and the parser's original input remain unchanged. */
+static unsigned int unicode_unit(const void *context, size_t offset) {
+  unsigned int code = csv_source_unit(context, offset);
+  return code > 127 ? 'x' : code;
+}
+
+zx_value zx_csv_parse_media(zx_value text, zx_value charset, zx_value header) {
+  int present = token_is(header, "present");
+  int unicode = token_is(charset, "utf-8");
+  if (!zxv_is_string(text) || (!unicode && !token_is(charset, "us-ascii")) ||
+      (!present && !token_is(header, "absent"))) {
+    zxv_throw(zxv_string("Invalid CSV media parameters"));
+  }
+  text = zxv_to_string(text);
+  ZxCsvSource source = {&text, (size_t)zxv_length(text), csv_source_unit};
+  if (unicode) {
+    source.read = unicode_unit;
+  }
+  if (zx_csv_rfc4180_scan(&source).code != ZX_CSV_VALID) {
+    zxv_throw(zxv_string("Invalid RFC 4180 CSV"));
+  }
+  zx_value rows = zx_csv_parse(text, zxv_string(","));
+  zx_value records = zxv_array();
+  if (present && zxv_length(rows) < 2) {
+    zxv_throw(zxv_string("Missing CSV records"));
+  }
+  for (double i = present; i < zxv_length(rows); i++) {
+    zxv_set(records, zxv_number(i - present), zxv_get(rows, zxv_number(i)));
+  }
+  zx_value result = zxv_object();
+  zxv_set(result, zxv_string("header"),
+          present ? zxv_get(rows, zxv_number(0)) : zxv_array());
+  zxv_set(result, zxv_string("records"), records);
+  return result;
+}
+
+zx_value zx_csv_parse_tsv_media(zx_value text, zx_value charset, zx_value encoding) {
+  int ascii = token_is(charset, "us-ascii");
+  int seven = token_is(encoding, "7bit");
+  if (!zxv_is_string(text) || (!ascii && !token_is(charset, "utf-8")) ||
+      (!seven && !token_is(encoding, "8bit"))) {
+    invalid_tsv();
+  }
+  text = zxv_to_string(text);
+  for (double i = 0; i < zxv_length(text); i++) {
+    double code = zxv_char_code(text, i);
+    if (!code || ((ascii || seven) && code > 127)) {
+      invalid_tsv();
+    }
+  }
+  return zx_csv_parse_tsv(text);
+}
