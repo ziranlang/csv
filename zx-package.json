@@ -4,7 +4,7 @@
   "license": "BSD-3-Clause",
   "description": "Delimited text (CSV and TSV) parsing and formatting.",
   "dependencies": {
-    "ziran/text": "b4b18e681b5e3b39352627aade4daae32b15e997"
+    "ziran/text": "23a98000760f2c4b9027ba8a07adbe65f720ca92"
   },
   "entries": {
     "csv": {
